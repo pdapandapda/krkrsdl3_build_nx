@@ -71,7 +71,7 @@ elseif(IOS)
         XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED "NO"
         XCODE_ATTRIBUTE_TARGETED_DEVICE_FAMILY "1,2"
     )
-elseif(LINUX OR WINDOWS OR MACOS)
+elseif(LINUX OR WINDOWS OR MACOS OR NINTENDO_SWITCH)
     add_executable(${PROJECT_NAME} ${KRKRSDL_SRC})
 else()
     message(FATAL_ERROR "unsupported: ${CMAKE_SYSTEM_NAME}")
@@ -141,14 +141,14 @@ if(OHOS)
         ${OHOS_DEPS}/lib/libplutovg.a
     )
     # glad not needed — OHOS uses sysroot EGL/GLES3 directly
-elseif(USE_FFMPEG)
+elseif(USE_FFMPEG AND NOT NINTENDO_SWITCH)
     find_package(FFMPEG REQUIRED)
     target_include_directories(${PROJECT_NAME} PRIVATE ${FFMPEG_INCLUDE_DIRS})
     target_link_directories(${PROJECT_NAME} PRIVATE ${FFMPEG_LIBRARY_DIRS})
     target_link_libraries(${PROJECT_NAME} PRIVATE ${FFMPEG_LIBRARIES})
 endif()
 
-if(NOT OHOS)
+if(NOT OHOS AND NOT NINTENDO_SWITCH)
     if(NOT EMSCRIPTEN)
         find_package(PNG REQUIRED)
         target_link_libraries(${PROJECT_NAME} PRIVATE PNG::PNG)
@@ -219,6 +219,65 @@ else()
     message(STATUS "Vulkan not found - Vulkan render backend disabled")
 endif()
 
+if(NINTENDO_SWITCH AND USE_RENDER_VK)
+    target_sources(${PROJECT_NAME} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/nvk_vk_dispatch.cpp")
+endif()
+
+if(NINTENDO_SWITCH AND USE_RENDER_VK)
+    set(_DEVKITPRO_DIR "$ENV{DEVKITPRO}")
+    if(NOT _DEVKITPRO_DIR)
+        set(_DEVKITPRO_DIR "/opt/devkitpro")
+    endif()
+    set(_SWITCH_PORTLIB_DIR "${_DEVKITPRO_DIR}/portlibs/switch")
+    set(_SWITCH_PKG_CONFIG "${_SWITCH_PORTLIB_DIR}/bin/aarch64-none-elf-pkg-config")
+    set(_NVK_LIB "${_SWITCH_PORTLIB_DIR}/lib/libnvk.a")
+    set(_NVK_SUPPORT_LIB "${_SWITCH_PORTLIB_DIR}/lib/libnvk_support.a")
+    set(_SWITCH_VK_INC "${_SWITCH_PORTLIB_DIR}/include")
+
+    if(EXISTS "${_NVK_LIB}" AND EXISTS "${_SWITCH_VK_INC}/vulkan/vulkan.h")
+        target_include_directories(${PROJECT_NAME} PRIVATE "${_SWITCH_VK_INC}")
+        target_compile_definitions(${PROJECT_NAME} PRIVATE __SWITCH__ VK_USE_PLATFORM_VI_NN)
+        target_compile_options(${PROJECT_NAME} PRIVATE -ffunction-sections -fdata-sections)
+
+        if(EXISTS "${_SWITCH_PKG_CONFIG}")
+            execute_process(
+                COMMAND "${_SWITCH_PKG_CONFIG}" --libs nxvk
+                OUTPUT_VARIABLE _NXVK_LIBS_RAW
+                RESULT_VARIABLE _NXVK_PC_RC
+                OUTPUT_STRIP_TRAILING_WHITESPACE
+            )
+        else()
+            set(_NXVK_PC_RC 1)
+        endif()
+
+        if(_NXVK_PC_RC EQUAL 0 AND NOT "${_NXVK_LIBS_RAW}" STREQUAL "")
+            separate_arguments(_NXVK_LIBS NATIVE_COMMAND "${_NXVK_LIBS_RAW}")
+            target_link_libraries(${PROJECT_NAME} PRIVATE ${_NXVK_LIBS})
+            message(STATUS "Switch NXVK Vulkan backend enabled via pkg-config (${_NXVK_LIBS_RAW})")
+        else()
+            set(_NVK_LINK_ITEMS "${_NVK_LIB}")
+            if(EXISTS "${_NVK_SUPPORT_LIB}")
+                list(APPEND _NVK_LINK_ITEMS "${_NVK_SUPPORT_LIB}")
+            endif()
+            target_link_libraries(${PROJECT_NAME} PRIVATE
+                -Wl,--whole-archive
+                "${_NVK_LIB}"
+                -Wl,--no-whole-archive
+                -Wl,--start-group
+                "${_NVK_SUPPORT_LIB}"
+                -lz
+                -lexpat
+                -Wl,--end-group
+                -Wl,-u,vk_icdGetInstanceProcAddr
+                -Wl,--gc-sections
+            )
+            message(STATUS "Switch NXVK Vulkan backend enabled (${_NVK_LIB})")
+        endif()
+    else()
+        message(WARNING "Switch NXVK Vulkan library or headers missing under ${_SWITCH_PORTLIB_DIR}")
+    endif()
+endif()
+
 if(ANDROID)
     # egl
     target_link_libraries(${PROJECT_NAME} PRIVATE EGL GLESv3)
@@ -278,4 +337,55 @@ elseif(IOS)
     set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/Res/DroidSansFallback.ttf PROPERTIES
         MACOSX_PACKAGE_LOCATION Resources/Res)
     target_sources(${PROJECT_NAME} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/Res/DroidSansFallback.ttf)
+endif()
+
+if(NINTENDO_SWITCH)
+    set(NX_PORTLIBS "/opt/devkitpro/portlibs/switch")
+    target_include_directories(${PROJECT_NAME} PRIVATE
+        "${NX_PORTLIBS}/include"
+        "${NX_PORTLIBS}/include/freetype2"
+        "${NX_PORTLIBS}/include/opus"
+        "${NX_PORTLIBS}/include/SDL3"
+        "${NX_PORTLIBS}/include/plutovg"
+    )
+    target_link_directories(${PROJECT_NAME} PRIVATE "${NX_PORTLIBS}/lib")
+
+    if(USE_FFMPEG)
+        target_link_libraries(${PROJECT_NAME} PRIVATE
+            avformat avcodec swresample swscale avutil
+            dav1d vpx theoraenc theoradec opus vorbisenc vorbis ogg z bz2 lzma
+        )
+    endif()
+
+    target_link_libraries(${PROJECT_NAME} PRIVATE
+        SDL3_ttf SDL3 plutovg
+        freetype harfbuzz png16 z
+        turbojpeg jpeg
+        webp webpdemux
+        onig opusfile opus vorbisfile vorbis ogg
+        glad
+        -Wl,--whole-archive
+        -lnvk_gl
+        -lnvk
+        -Wl,--no-whole-archive
+        -Wl,--start-group
+        -lnvk_support
+        -lz
+        -lexpat
+        -Wl,--end-group
+        -Wl,-u,vk_icdGetInstanceProcAddr
+        -Wl,--gc-sections
+        "${CMAKE_CURRENT_SOURCE_DIR}/nvk_compat.c"
+        nx
+    )
+
+    nx_generate_nacp(${PROJECT_NAME}.nacp
+        NAME "Kirikiri SDL3"
+        AUTHOR "krkrsdl3"
+        VERSION "${KRKRSDL3_VERSION_CORE}"
+    )
+    nx_create_nro(${PROJECT_NAME}
+        NACP ${PROJECT_NAME}.nacp
+        ROMFS ${CMAKE_CURRENT_SOURCE_DIR}/Res
+    )
 endif()
