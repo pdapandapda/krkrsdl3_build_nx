@@ -219,9 +219,6 @@ else()
     message(STATUS "Vulkan not found - Vulkan render backend disabled")
 endif()
 
-if(NINTENDO_SWITCH AND USE_RENDER_VK)
-    target_sources(${PROJECT_NAME} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/nvk_vk_dispatch.cpp")
-endif()
 
 if(NINTENDO_SWITCH AND USE_RENDER_VK)
     set(_DEVKITPRO_DIR "$ENV{DEVKITPRO}")
@@ -229,54 +226,40 @@ if(NINTENDO_SWITCH AND USE_RENDER_VK)
         set(_DEVKITPRO_DIR "/opt/devkitpro")
     endif()
     set(_SWITCH_PORTLIB_DIR "${_DEVKITPRO_DIR}/portlibs/switch")
-    set(_SWITCH_PKG_CONFIG "${_SWITCH_PORTLIB_DIR}/bin/aarch64-none-elf-pkg-config")
     set(_NVK_LIB "${_SWITCH_PORTLIB_DIR}/lib/libnvk.a")
     set(_NVK_SUPPORT_LIB "${_SWITCH_PORTLIB_DIR}/lib/libnvk_support.a")
     set(_SWITCH_VK_INC "${_SWITCH_PORTLIB_DIR}/include")
+    set(_NVK_COMPAT_SRC "${CMAKE_CURRENT_SOURCE_DIR}/nvk_compat.c")
 
     if(EXISTS "${_NVK_LIB}" AND EXISTS "${_SWITCH_VK_INC}/vulkan/vulkan.h")
+        if(EXISTS "${_NVK_COMPAT_SRC}")
+            target_sources(${PROJECT_NAME} PRIVATE "${_NVK_COMPAT_SRC}")
+        endif()
+
         target_include_directories(${PROJECT_NAME} PRIVATE "${_SWITCH_VK_INC}")
         target_compile_definitions(${PROJECT_NAME} PRIVATE __SWITCH__ VK_USE_PLATFORM_VI_NN)
         target_compile_options(${PROJECT_NAME} PRIVATE -ffunction-sections -fdata-sections)
 
-        if(EXISTS "${_SWITCH_PKG_CONFIG}")
-            execute_process(
-                COMMAND "${_SWITCH_PKG_CONFIG}" --libs nxvk
-                OUTPUT_VARIABLE _NXVK_LIBS_RAW
-                RESULT_VARIABLE _NXVK_PC_RC
-                OUTPUT_STRIP_TRAILING_WHITESPACE
-            )
-        else()
-            set(_NXVK_PC_RC 1)
+        set(_NVK_GROUP_LIBS "${_NVK_LIB}")
+        if(EXISTS "${_NVK_SUPPORT_LIB}")
+            list(APPEND _NVK_GROUP_LIBS "${_NVK_SUPPORT_LIB}")
         endif()
 
-        if(_NXVK_PC_RC EQUAL 0 AND NOT "${_NXVK_LIBS_RAW}" STREQUAL "")
-            separate_arguments(_NXVK_LIBS NATIVE_COMMAND "${_NXVK_LIBS_RAW}")
-            target_link_libraries(${PROJECT_NAME} PRIVATE ${_NXVK_LIBS})
-            message(STATUS "Switch NXVK Vulkan backend enabled via pkg-config (${_NXVK_LIBS_RAW})")
-        else()
-            set(_NVK_LINK_ITEMS "${_NVK_LIB}")
-            if(EXISTS "${_NVK_SUPPORT_LIB}")
-                list(APPEND _NVK_LINK_ITEMS "${_NVK_SUPPORT_LIB}")
-            endif()
-            target_link_libraries(${PROJECT_NAME} PRIVATE
-                -Wl,--whole-archive
-                "${_NVK_LIB}"
-                -Wl,--no-whole-archive
-                -Wl,--start-group
-                "${_NVK_SUPPORT_LIB}"
-                -lz
-                -lexpat
-                -Wl,--end-group
-                -Wl,-u,vk_icdGetInstanceProcAddr
-                -Wl,--gc-sections
-            )
-            message(STATUS "Switch NXVK Vulkan backend enabled (${_NVK_LIB})")
-        endif()
+        target_link_libraries(${PROJECT_NAME} PRIVATE
+            -Wl,--start-group
+            ${_NVK_GROUP_LIBS}
+            -lz
+            -lexpat
+            -Wl,--end-group
+            -Wl,-u,vk_icdGetInstanceProcAddr
+            -Wl,--gc-sections
+        )
+        message(STATUS "Switch NXVK Vulkan backend enabled (${_NVK_LIB})")
     else()
         message(WARNING "Switch NXVK Vulkan library or headers missing under ${_SWITCH_PORTLIB_DIR}")
     endif()
 endif()
+
 
 if(ANDROID)
     # egl
@@ -341,6 +324,9 @@ endif()
 
 if(NINTENDO_SWITCH)
     set(NX_PORTLIBS "/opt/devkitpro/portlibs/switch")
+    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/nvk_compat.c")
+        target_sources(${PROJECT_NAME} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/nvk_compat.c")
+    endif()
     target_include_directories(${PROJECT_NAME} PRIVATE
         "${NX_PORTLIBS}/include"
         "${NX_PORTLIBS}/include/freetype2"
@@ -364,18 +350,10 @@ if(NINTENDO_SWITCH)
         webp webpdemux
         onig opusfile opus vorbisfile vorbis ogg
         glad
-        -Wl,--whole-archive
-        -lnvk_gl
-        -lnvk
-        -Wl,--no-whole-archive
         -Wl,--start-group
-        -lnvk_support
-        -lz
-        -lexpat
+        EGL GLESv2 glapi drm_nouveau
+        z expat
         -Wl,--end-group
-        -Wl,-u,vk_icdGetInstanceProcAddr
-        -Wl,--gc-sections
-        "${CMAKE_CURRENT_SOURCE_DIR}/nvk_compat.c"
         nx
     )
 
