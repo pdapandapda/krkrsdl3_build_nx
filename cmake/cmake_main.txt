@@ -360,6 +360,7 @@ if(NINTENDO_SWITCH)
         VERSION "${KRKRSDL3_VERSION_CORE}"
     )
     nx_create_nro(${PROJECT_NAME}
+        ICON ${CMAKE_CURRENT_SOURCE_DIR}/icon_nx.jpg
         NACP ${PROJECT_NAME}.nacp
         ROMFS ${CMAKE_CURRENT_SOURCE_DIR}/Res
     )
