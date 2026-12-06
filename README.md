@@ -9,7 +9,7 @@
 | 项目 | 内容 |
 | --- | --- |
 | 作者 | **pdapanda** |
-| 版本 | **1.0.0** |
+| 版本 | **1.1.0** |
 | 目标平台 | Nintendo Switch（Atmosphère / 大气层，Homebrew NRO） |
 | 已验证机型 | Nintendo Switch 实机（Tegra X1+，NVK + NAK，Mesa 26.3.1） |
 | 渲染后端 | **vulkan（NVK）** / opengl（EGL/GLES） / software（CPU 软渲染） |
@@ -28,8 +28,10 @@
   其他语言统一显示英文；不需要手动切换。
 - **手柄虚拟鼠标**：左摇杆控制光标（15% 径向死区），右摇杆上下滚轮，`A` / `B` 当作左右键，
   光标资产采用 32×32 的 `default.cur`；触摸屏幕会立即隐藏光标，之后需要一次明显推杆才会重新出现。
+  **vulkan 与 opengl 两个 GPU 后端共用同一条覆盖层绘制路径**，光标资产与位置语义完全一致。
 - **独立呈现线程**：逻辑线程与呈现/光标推进分离，逻辑卡顿时光标仍按 60Hz 走；摇杆采样与光标积分同线程，
-  不会再出现"松手后光标自己滑一段"的残值现象。
+  不会再出现"松手后光标自己滑一段"的残值现象。opengl 路径同样启用，GL 上下文在逻辑/呈现线程间
+  由 `TVPEnsureGLContextCurrent()` 显式切换。
 - **分辨率自适应**：便携模式 1280×720，TV 模式 1920×1080，选择器按当前运行模式取原生分辨率并缩放布局。
 
 ## 支持的平台
@@ -122,6 +124,27 @@ Switch 上 SDL3 的视频驱动既没有 Vulkan surface 实现，也没有动态
 驱动由静态链接的 `libvulkan.a`（NVK + NAK）提供。关键约束是：一旦 SDL/EGL 在默认 NWindow 上
 注册过显示缓冲，`nwindowSetDimensions` 就会失败、swapchain 直接返回 `-3`，所以游戏路径**不建 SDL 窗口**；
 内置选择器用 SDL/EGL 画完之后，会显式 `nwindowReleaseBuffers()` 把缓冲还给 nwindow，再交给 Vulkan。
+
+## opengl（EGL / GLES）后端
+
+这一轮把之前只有 Vulkan 才有的几项补齐到了 opengl：
+
+- **覆盖层统一**：FPS 数字与虚拟光标改由后端 `OverlayRect` / `OverlayImageDraw` 绘制，
+  光标用同一份 `default.cur`（不再是 `glScissor` + `glClear` 拼出来的十字线）。
+  顺带修掉一个隐患：`glScissor` 作用在"当前绑定的 FBO"上，合成结束时若还停在 layer target，
+  FPS/光标会被画进离屏缓冲而不上屏。
+- **独立呈现线程**：与 Vulkan 一样拆出 ~60Hz 呈现线程，逻辑卡顿时光标照常走；
+  GL 上下文由 `TVPEnsureGLContextCurrent()` 在逻辑线程与呈现线程之间显式切换
+  （同一个 EGL 上下文同一时刻只能在一个线程 current）。
+- **窗口贴图不再每帧生成 mipmap**：`CreateWindowTexture` 单独建纹理（`MIN_FILTER=LINEAR`），
+  `UpdateWindowTexture` 不再 `glGenerateMipmap`。原来每帧对 1280×720 做一次 mip 生成纯属浪费。
+- **批绘制（`DrawQuads`）**：GL 覆盖了批接口，整批一次上传 + 一次 `glDrawElements`。
+  注意当前主渲染路径仍是逐 quad 的 `DrawMesh` / `DrawRect`（每个 quad 纹理不同，无法直接合批），
+  这条接口是给上层把同纹理 quad 归组后使用的。
+
+需要说明的是，opengl 慢的主因不在 GL API 调用量：KiriKiri 的画面是**CPU 软件光栅化到内存位图、
+每帧整幅上传 GPU 上屏**（1280×720 RGBA ≈ 3.6 MB/帧），这部分开销 vulkan 与 opengl 完全一样。
+两个后端的差距集中在呈现与覆盖层，而逻辑侧的重活谁也省不掉。
 
 ## 目录结构说明
 
