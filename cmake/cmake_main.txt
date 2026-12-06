@@ -22,7 +22,18 @@ if(USE_RENDER_GL)
     add_definitions(-D_KRKRSDL3_USE_OPENGL=1)
 endif()
 if(USE_RENDER_VK)
-    find_package(Vulkan QUIET)
+    if(NINTENDO_SWITCH2)
+        # portlibs/switch2 的 "libvulkan.a" 只是一行链接脚本
+        # （INPUT(-louncevk -lstdc++ -lm)），没有 VulkanConfig.cmake。
+        # 如果照常 find_package，会命中 portlibs/switch 里 mesa-switch 的
+        # VulkanConfig.cmake，把 Vulkan::Vulkan 钉成 switch 的 libvulkan.a，
+        # 与 switch2 的 libouncevk.a 同时进链接就是满屏 multiple definition。
+        # 所以 Switch 2 跳过查找，头文件与链接统一由下面 Switch 段处理。
+        set(Vulkan_FOUND TRUE)
+        set(Vulkan_VERSION "portlibs/switch2 (OunceVK)")
+    else()
+        find_package(Vulkan QUIET)
+    endif()
     list(APPEND KRKRSDL_SRC ${KRKRSDL_CORE_VULKAN_SRC})
     add_definitions(-D_KRKRSDL3_USE_VULKAN=1)
 endif()
@@ -204,7 +215,7 @@ if(NOT OHOS AND NOT NINTENDO_SWITCH)
     target_link_libraries(${PROJECT_NAME} PRIVATE plutovg::plutovg)
 endif()
 
-if(Vulkan_FOUND)
+if(Vulkan_FOUND AND NOT NINTENDO_SWITCH2)
     if(LINUX)
         # Linux: 使用系统 Vulkan loader（vcpkg 的 vulkan-loader 枚举实例扩展时
         # 会丢失 VK_KHR_wayland_surface/xcb_surface/xlib_surface 等平台扩展，
@@ -215,22 +226,42 @@ if(Vulkan_FOUND)
         target_link_libraries(${PROJECT_NAME} PRIVATE Vulkan::Vulkan)
     endif()
     message(STATUS "Vulkan render backend enabled (Vulkan ${Vulkan_VERSION})")
+elseif(NINTENDO_SWITCH2 AND USE_RENDER_VK)
+    # 链接在下面的 Switch 段统一处理（-lvulkan 走 portlibs/switch2 的链接脚本），
+    # 这里只打印状态。
+    message(STATUS "Vulkan render backend enabled (${Vulkan_VERSION})")
 else()
     message(STATUS "Vulkan not found - Vulkan render backend disabled")
 endif()
 
 
 if(NINTENDO_SWITCH AND USE_RENDER_VK)
-    # Switch 用的是 mesa-switch 提供的自包含 loaderless libvulkan.a：
+    # Switch 1 用的是 mesa-switch 提供的自包含 loaderless libvulkan.a：
     # NVK 驱动 + NAK(Rust) 编译器 + 全部 vk* 入口都在同一个静态库里，
     # 直接 -lvulkan 静态链接即可（vulkan-test 已实测 vkCreateInstance ->
     # vkCreateViSurfaceNN -> swapchain -> present 全链路可用）。
     # 不再需要 libnvk.a/libnak*.a 组合，也不需要 nvk_compat.c 转发层。
+    #
+    # Switch 2 的 Vulkan 来自 portlibs/switch2（OunceVK）。它的布局和 Switch 1
+    # 不一样：libvulkan.a / libEGL.a 都只是一行链接脚本，真正的实现分别在
+    #   libouncevk.a   (vulkan.o，249 个 vk* 入口)
+    #   libouncevk-gl.a(egl.o，同一套 vk* 入口 + 1345 个 egl/gl 入口 = 超集)
+    # 里。两个归档同时进链接必然 multiple definition，而且 SDL3 的 Switch 视频
+    # 驱动本身就要 EGL，所以 Switch 2 上统一只走 EGL 那一份（egl.o 里同样有
+    # 完整的 vk 入口）。这里把链接项做成变量，避免在下面写两套。
     set(_DEVKITPRO_DIR "$ENV{DEVKITPRO}")
     if(NOT _DEVKITPRO_DIR)
         set(_DEVKITPRO_DIR "/opt/devkitpro")
     endif()
-    set(_SWITCH_PORTLIB_DIR "${_DEVKITPRO_DIR}/portlibs/switch")
+    if(NINTENDO_SWITCH2)
+        set(_SWITCH_PORTLIB_DIR "${_DEVKITPRO_DIR}/portlibs/switch2")
+        set(_SWITCH_VK_LINK_TARGETS EGL GLESv2 zstd -lz -lexpat)
+        set(_SWITCH_VK_LINK_NOTE "OunceVK via libEGL.a/egl.o")
+    else()
+        set(_SWITCH_PORTLIB_DIR "${_DEVKITPRO_DIR}/portlibs/switch")
+        set(_SWITCH_VK_LINK_TARGETS vulkan zstd -lz -lexpat)
+        set(_SWITCH_VK_LINK_NOTE "self-contained NVK")
+    endif()
     set(_SWITCH_VK_LIB "${_SWITCH_PORTLIB_DIR}/lib/libvulkan.a")
     set(_SWITCH_VK_INC "${_SWITCH_PORTLIB_DIR}/include")
 
@@ -241,14 +272,11 @@ if(NINTENDO_SWITCH AND USE_RENDER_VK)
 
         target_link_libraries(${PROJECT_NAME} PRIVATE
             -Wl,--start-group
-            vulkan
-            zstd
-            -lz
-            -lexpat
+            ${_SWITCH_VK_LINK_TARGETS}
             -Wl,--end-group
             -Wl,--gc-sections
         )
-        message(STATUS "Switch Vulkan backend enabled (-lvulkan, self-contained NVK)")
+        message(STATUS "Switch Vulkan backend enabled (${_SWITCH_VK_LINK_NOTE}, ${_SWITCH_PORTLIB_DIR})")
     else()
         message(WARNING "Switch Vulkan library or headers missing under ${_SWITCH_PORTLIB_DIR}")
     endif()
@@ -318,13 +346,43 @@ endif()
 
 if(NINTENDO_SWITCH)
     set(NX_PORTLIBS "/opt/devkitpro/portlibs/switch")
-    target_include_directories(${PROJECT_NAME} PRIVATE
-        "${NX_PORTLIBS}/include"
-        "${NX_PORTLIBS}/include/freetype2"
-        "${NX_PORTLIBS}/include/opus"
-        "${NX_PORTLIBS}/include/SDL3"
-        "${NX_PORTLIBS}/include/plutovg"
-    )
+    set(NX2_PORTLIBS "/opt/devkitpro/portlibs/switch2")
+    if(NINTENDO_SWITCH2)
+        # Switch 2 的 portlibs 是 Switch 1 的"叠加层"：switch2 里有 OunceVK
+        # （libvulkan/libEGL/libGLESv2）、libkaihen、libmpv 与 **ffmpeg 8**
+        # （libavformat 63.x）；SDL3、SDL3_ttf、plutovg、glad 等仍来自 switch。
+        #
+        # 两个 portlibs 都有 ffmpeg 头文件，而 Switch2.cmake 把 switch2/include
+        # 以 -isystem 注入（-isystem 永远排在所有 -I 之后）。如果 switch/include
+        # 用普通的 -I 加进来，编译器会先命中 switch 的 ffmpeg 6 头文件，代码就按
+        # 旧结构体编译、却链接 switch2 的 ffmpeg 8 —— 运行时 ABIs 错位，表现为
+        # r_frame_rate / sample_rate 读出浮点位模式之类的垃圾值。
+        # 所以 Switch 2 这一支把 switch 的头文件也标成 SYSTEM，保证 -isystem 里
+        # switch2 排在前面；它没有的（SDL3 等）再往后落到 switch。
+        target_link_directories(${PROJECT_NAME} PRIVATE "${NX2_PORTLIBS}/lib")
+        # switch 的 portlibs 只能当"兜底"头文件目录：用 -idirafter 挂在搜索顺序
+        # 的最后，让 switch2/include 里的 ffmpeg 8 头文件先被找到，缺的
+        # （SDL3 / freetype / opus / plutovg）再落到 switch 那边。
+        # 不能用普通 -I：那样会先命中 switch 的 ffmpeg 6 头文件，而链接的是
+        # switch2 的 ffmpeg 8，运行时结构体错位（r_frame_rate / sample_rate
+        # 读出浮点位模式之类）。
+        target_compile_options(${PROJECT_NAME} PRIVATE
+            "-idirafter${NX_PORTLIBS}/include"
+            "-idirafter${NX_PORTLIBS}/include/freetype2"
+            "-idirafter${NX_PORTLIBS}/include/opus"
+            "-idirafter${NX_PORTLIBS}/include/SDL3"
+            "-idirafter${NX_PORTLIBS}/include/plutovg"
+        )
+        message(STATUS "Switch 2 target: portlibs/switch2 headers first, portlibs/switch as -idirafter")
+    else()
+        target_include_directories(${PROJECT_NAME} PRIVATE
+            "${NX_PORTLIBS}/include"
+            "${NX_PORTLIBS}/include/freetype2"
+            "${NX_PORTLIBS}/include/opus"
+            "${NX_PORTLIBS}/include/SDL3"
+            "${NX_PORTLIBS}/include/plutovg"
+        )
+    endif()
     target_link_directories(${PROJECT_NAME} PRIVATE "${NX_PORTLIBS}/lib")
 
     if(USE_FFMPEG)

@@ -64,6 +64,43 @@ cmake --build build-nx-vk -j"$(nproc)"
 > `USE_RENDER_GL` 必须和 `USE_RENDER_VK` 同时开启：FPS 叠加层在没有 GL 后端时缺少宏保护会编译失败，
 > 同时 GL 也是 Vulkan 不可用时的回退路径。
 
+### Switch 2 构建
+
+Switch 2 目标走 [ounce-devkit](https://pkg.ouncebrew.org)：devkitPro 的编译器与工具不变，`libnx` 换成
+`libounce`（libnx 兼容层），图形交给 OunceVK。装完 devkit 后 `$DEVKITPRO/switch2vars.sh` 与
+`$DEVKITPRO/libounce/cmake/Switch2.cmake` 就位。
+
+```bash
+# 1) 安装 ounce-devkit（已安装可跳过）
+#    在 ouncebrew/pacman 仓库里执行 sh install.sh —— 会加 [ounce] 源并安装
+#    libounce / ouncevk / libkaihen 三个包
+
+# 2) 配置（工具链换成 libounce 的 Switch2.cmake，源码目录不需要改动）
+cmake -S . -B build-nx2 \
+  -DCMAKE_TOOLCHAIN_FILE=/opt/devkitpro/libounce/cmake/Switch2.cmake \
+  -DCMAKE_BUILD_TYPE=Release \
+  -DUSE_RENDER_GL=ON \
+  -DUSE_RENDER_VK=ON
+
+# 3) 编译
+cmake --build build-nx2 -j"$(nproc)"
+```
+
+产物同样是单个 NRO：`build-nx2/krkrsdl3.nro`，NACP 里版本号/作者与 Switch 1 版一致。
+
+Switch 2 与 Switch 1 的差异只有在库层，仓库里做了四处适配（都在 `cmake/` 与
+`cpp/environ/switch/`，不涉及渲染或游戏逻辑）：
+
+| 差异 | 处理方式 |
+| --- | --- |
+| `portlibs/switch2/lib/libvulkan.a`、`libEGL.a` 只是一行链接脚本；真正的实现是 `libouncevk.a`（vulkan.o）与 `libouncevk-gl.a`（egl.o，同一套 vk* 入口 + EGL/GLES，是前者的超集） | Switch 2 上只用 EGL 那一份（`-lEGL -lGLESv2`）。两份一起链就是满屏 `multiple definition of vkCmd…` |
+| `find_package(Vulkan)` 会命中 `portlibs/switch` 里 mesa-switch 的 `VulkanConfig.cmake`，把 `Vulkan::Vulkan` 钉成 Switch 1 的 `libvulkan.a` | Switch 2 跳过 `find_package(Vulkan)`，头文件与链接统一由 Switch 段处理 |
+| 两个 portlibs 都有 ffmpeg 头文件，且版本不同（switch = lavf 61，switch2 = lavf 63）。工具链把 `switch2/include` 以 `-isystem` 注入，而 `-isystem` 永远排在所有 `-I` 之后 | switch 的头文件目录改用 `-idirafter`（搜索顺序最末），让 `switch2/include` 的 ffmpeg 8 头文件先命中；否则代码按 ffmpeg 6 的结构体编译、链接 ffmpeg 8 的库，运行时 `r_frame_rate` / `sample_rate` 会读出浮点位模式这类垃圾值 |
+| `portlibs/switch2` 的 ffmpeg（libavformat 63.1.101）里 `os_support.o` 漏了 `ff_getnameinfo`，而 `network.o` / `rtsp.o` 仍然引用 | `cpp/environ/switch/switch2_compat.c` 补一个等价实现（数值形式，不查 DNS），只在 `NINTENDO_SWITCH2` 时参与编译 |
+
+> 如果配置阶段 libbpg 的 FetchContent 解压失败（少数归档工具组合会踩到），可以复用一个已解压的源码目录：
+> `-DFETCHCONTENT_SOURCE_DIR_KRKR_BPG_UPSTREAM=<path-to>/krkr_bpg_upstream-src`。
+
 ### 调试推送
 
 ```bash

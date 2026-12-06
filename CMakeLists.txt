@@ -75,7 +75,10 @@ if(OHOS)
             message(WARNING "OHOS deps build returned ${_ohos_deps_rc}")
         endif()
     endif()
-elseif(CMAKE_TOOLCHAIN_FILE MATCHES "Switch\\.cmake")
+elseif(CMAKE_TOOLCHAIN_FILE MATCHES "Switch2?\\.cmake")
+    # Switch 1 用 devkitPro 的 Switch.cmake，Switch 2 用 libounce 的 Switch2.cmake。
+    # 两者都把 CMAKE_SYSTEM_NAME 设为 NintendoSwitch，区别在 NX_ROOT（libnx vs
+    # libounce）与 portlibs（switch vs switch2 叠加 switch）。
     set(NINTENDO_SWITCH ON)
 else()
     set(CMAKE_TOOLCHAIN_FILE $ENV{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake)
@@ -146,6 +149,11 @@ elseif(IOS)
     add_definitions(-D_KRKRSDL3_IOS=1)
 elseif(NINTENDO_SWITCH)
     add_definitions(-D_KRKRSDL3_SWITCH=1 -D_KRKRSDL3_LINUX=1 -DSQLITE_OMIT_LOAD_EXTENSION=1 -D_DEBUG=1)
+    if(NINTENDO_SWITCH2)
+        # libounce 的 Switch2.cmake 会定义 NINTENDO_SWITCH2 与 __SWITCH2__；
+        # 这里补一个项目侧宏，便于在 Switch1/Switch2 之间有差异时分支。
+        add_definitions(-D_KRKRSDL3_SWITCH2=1)
+    endif()
 else()
     message(FATAL_ERROR "unsupported: ${CMAKE_SYSTEM_NAME}")
 endif()
