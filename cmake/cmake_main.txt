@@ -221,42 +221,36 @@ endif()
 
 
 if(NINTENDO_SWITCH AND USE_RENDER_VK)
+    # Switch 用的是 mesa-switch 提供的自包含 loaderless libvulkan.a：
+    # NVK 驱动 + NAK(Rust) 编译器 + 全部 vk* 入口都在同一个静态库里，
+    # 直接 -lvulkan 静态链接即可（vulkan-test 已实测 vkCreateInstance ->
+    # vkCreateViSurfaceNN -> swapchain -> present 全链路可用）。
+    # 不再需要 libnvk.a/libnak*.a 组合，也不需要 nvk_compat.c 转发层。
     set(_DEVKITPRO_DIR "$ENV{DEVKITPRO}")
     if(NOT _DEVKITPRO_DIR)
         set(_DEVKITPRO_DIR "/opt/devkitpro")
     endif()
     set(_SWITCH_PORTLIB_DIR "${_DEVKITPRO_DIR}/portlibs/switch")
-    set(_NVK_LIB "${_SWITCH_PORTLIB_DIR}/lib/libnvk.a")
-    set(_NVK_SUPPORT_LIB "${_SWITCH_PORTLIB_DIR}/lib/libnvk_support.a")
+    set(_SWITCH_VK_LIB "${_SWITCH_PORTLIB_DIR}/lib/libvulkan.a")
     set(_SWITCH_VK_INC "${_SWITCH_PORTLIB_DIR}/include")
-    set(_NVK_COMPAT_SRC "${CMAKE_CURRENT_SOURCE_DIR}/nvk_compat.c")
 
-    if(EXISTS "${_NVK_LIB}" AND EXISTS "${_SWITCH_VK_INC}/vulkan/vulkan.h")
-        if(EXISTS "${_NVK_COMPAT_SRC}")
-            target_sources(${PROJECT_NAME} PRIVATE "${_NVK_COMPAT_SRC}")
-        endif()
-
+    if(EXISTS "${_SWITCH_VK_LIB}" AND EXISTS "${_SWITCH_VK_INC}/vulkan/vulkan.h")
         target_include_directories(${PROJECT_NAME} PRIVATE "${_SWITCH_VK_INC}")
         target_compile_definitions(${PROJECT_NAME} PRIVATE __SWITCH__ VK_USE_PLATFORM_VI_NN)
         target_compile_options(${PROJECT_NAME} PRIVATE -ffunction-sections -fdata-sections)
 
-        set(_NVK_GROUP_LIBS "${_NVK_LIB}")
-        if(EXISTS "${_NVK_SUPPORT_LIB}")
-            list(APPEND _NVK_GROUP_LIBS "${_NVK_SUPPORT_LIB}")
-        endif()
-
         target_link_libraries(${PROJECT_NAME} PRIVATE
             -Wl,--start-group
-            ${_NVK_GROUP_LIBS}
+            vulkan
+            zstd
             -lz
             -lexpat
             -Wl,--end-group
-            -Wl,-u,vk_icdGetInstanceProcAddr
             -Wl,--gc-sections
         )
-        message(STATUS "Switch NXVK Vulkan backend enabled (${_NVK_LIB})")
+        message(STATUS "Switch Vulkan backend enabled (-lvulkan, self-contained NVK)")
     else()
-        message(WARNING "Switch NXVK Vulkan library or headers missing under ${_SWITCH_PORTLIB_DIR}")
+        message(WARNING "Switch Vulkan library or headers missing under ${_SWITCH_PORTLIB_DIR}")
     endif()
 endif()
 
@@ -356,7 +350,7 @@ if(NINTENDO_SWITCH)
 
     nx_generate_nacp(${PROJECT_NAME}.nacp
         NAME "Kirikiri SDL3"
-        AUTHOR "krkrsdl3"
+        AUTHOR "pdapanda"
         VERSION "${KRKRSDL3_VERSION_CORE}"
     )
     nx_create_nro(${PROJECT_NAME}

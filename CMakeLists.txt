@@ -102,7 +102,7 @@ endif()
 #  版本号唯一定义处（Gradle / OHOS 脚本会解析这一行）
 #  正式版: "1.2.3"    预发布: "1.2.3-beta.1" / "-rc.2" / "-alpha.3"
 # ================================================================
-set(KRKRSDL3_VERSION "0.0.7")
+set(KRKRSDL3_VERSION "1.0.0")
 
 if(NOT KRKRSDL3_VERSION MATCHES "^[0-9]+\\.[0-9]+\\.[0-9]+(-(alpha|beta|rc)(\\.[0-9]+)?)?$")
     message(FATAL_ERROR "KRKRSDL3_VERSION 格式必须为 MAJOR.MINOR.PATCH[-alpha|beta|rc[.N]]，当前值: '${KRKRSDL3_VERSION}'")
