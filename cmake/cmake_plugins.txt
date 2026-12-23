@@ -160,7 +160,7 @@ if(NOT OHOS AND ENABLE_AUTOTEST)
     list(APPEND KRKRSDL_PLUGINS_SRC ${KRKRSDL_PLUGINS_PATH}/autotest.cpp)
 endif()
 # Live2D Cubism（PocketKrKr krkrlive2d 移植）
-if(LINUX)
+if(LINUX OR NINTENDO_SWITCH)
     set(KRKRSDL_CUBISM_PATH ${KRKRSDL_PLUGINS_PATH}/cubism)
     file(GLOB KRKRSDL_CUBISM_FRAMEWORK_SRC
         ${KRKRSDL_CUBISM_PATH}/Framework/*.cpp
@@ -172,6 +172,7 @@ if(LINUX)
         ${KRKRSDL_CUBISM_PATH}/Framework/Physics/*.cpp
         ${KRKRSDL_CUBISM_PATH}/Framework/Rendering/*.cpp
         ${KRKRSDL_CUBISM_PATH}/Framework/Rendering/OpenGL/*.cpp
+        ${KRKRSDL_CUBISM_PATH}/Framework/Rendering/Vulkan/*.cpp
         ${KRKRSDL_CUBISM_PATH}/Framework/Type/*.cpp
         ${KRKRSDL_CUBISM_PATH}/Framework/Utils/*.cpp
     )
@@ -179,8 +180,14 @@ if(LINUX)
         ${KRKRSDL_PLUGINS_PATH}/krkrlive2d.cpp
         ${KRKRSDL_PLUGINS_PATH}/krkrgles.cpp
         ${KRKRSDL_PLUGINS_PATH}/live2d_gl_bridge.cpp
+        ${KRKRSDL_PLUGINS_PATH}/live2d_vk_bridge.cpp
         ${KRKRSDL_CUBISM_FRAMEWORK_SRC}
     )
+    if(NINTENDO_SWITCH)
+        list(APPEND KRKRSDL_PLUGINS_SRC
+            ${KRKRSDL_PLUGINS_PATH}/cubism_core_switch_compat.c
+        )
+    endif()
     set(KRKRSDL_CUBISM_CORE_LIB ${KRKRSDL_CUBISM_PATH}/Core/lib/experimental/linux/arm64/libLive2DCubismCore.a)
     set(KRKRSDL_CUBISM_INCLUDE_DIRS
         ${KRKRSDL_CUBISM_PATH}/Framework
